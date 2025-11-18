@@ -1,97 +1,97 @@
 package br.icev.vendas;
 
 import br.icev.vendas.excecoes.QuantidadeInvalidaException;
-import br.icev.vendas.excecoes.SemEstoqueException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 public class Carrinho {
-    private final Map<Produto, Integer> itens;
-    private final Estoque estoque;
-
-    public Carrinho(Estoque estoque) {
-        this.estoque = Objects.requireNonNull(estoque, "Estoque não pode ser nulo.");
-        this.itens = new HashMap<>();
-    }
-
-    /**
-     * Adiciona um produto ao carrinho. O CarrinhoTeste usa este método.
-     */
-    public void adicionar(Produto produto, int quantidade) throws QuantidadeInvalidaException, SemEstoqueException {
-        if (quantidade <= 0) {
-            throw new QuantidadeInvalidaException("A quantidade deve ser positiva.");
-        }
-        Objects.requireNonNull(produto, "Produto não pode ser nulo.");
-        
-        String codigo = produto.getCodigo();
-        int quantidadeAtualNoCarrinho = itens.getOrDefault(produto, 0);
-        int totalRequerido = quantidadeAtualNoCarrinho + quantidade;
-        int estoqueDisponivel = estoque.getDisponivel(codigo);
-
-        if (estoqueDisponivel < totalRequerido) {
-             throw new SemEstoqueException("Estoque insuficiente para " + produto.getNome());
-        }
-
-        itens.put(produto, totalRequerido);
-    }
     
+    // O mapa armazena o Produto (chave) e a quantidade (valor)
+    private final Map<Produto, Integer> itens = new HashMap<>();
+
     /**
-     * Calcula o valor total com aplicação de política de desconto.
-     * Método esperado por CarrinhoTeste (getTotalCom).
+     * Adiciona uma quantidade de um Produto ao carrinho.
+     * @param produto O produto a ser adicionado.
+     * @param quantidade A quantidade a ser adicionada (deve ser > 0).
+     * @throws QuantidadeInvalidaException se a quantidade for menor ou igual a zero.
+     */
+    public void adicionar(Produto produto, int quantidade) throws QuantidadeInvalidaException {
+        if (quantidade <= 0) {
+            throw new QuantidadeInvalidaException("Quantidade inválida: deve ser maior que zero.");
+        }
+        if (produto == null) {
+            throw new IllegalArgumentException("Produto não pode ser nulo.");
+        }
+
+        int atual = itens.getOrDefault(produto, 0);
+        itens.put(produto, atual + quantidade);
+    }
+
+    /**
+     * Calcula o valor total dos produtos no carrinho antes de qualquer desconto.
+     * @return O subtotal com 2 casas decimais.
+     */
+    public BigDecimal getSubtotal() {
+        BigDecimal subtotal = BigDecimal.ZERO;
+        for (Map.Entry<Produto, Integer> e : itens.entrySet()) {
+            Produto p = e.getKey();
+            int q = e.getValue();
+            BigDecimal linha = p.getPrecoUnitario().multiply(BigDecimal.valueOf(q));
+            subtotal = subtotal.add(linha);
+        }
+        return subtotal.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Calcula o total a ser pago após a aplicação de uma PolíticaDesconto.
+     * @param politica A estratégia de desconto a ser aplicada.
+     * @return O valor final do pedido.
      */
     public BigDecimal getTotalCom(PoliticaDesconto politica) {
-        BigDecimal totalBruto = BigDecimal.ZERO;
+        BigDecimal subtotal = getSubtotal();
+        BigDecimal total = politica.aplicarDesconto(subtotal);
         
-        for (Map.Entry<Produto, Integer> entrada : itens.entrySet()) {
-            Produto produto = entrada.getKey();
-            int quantidade = entrada.getValue();
-            
-            // Subtotal = precoUnitario * quantidade
-            BigDecimal precoTotalItem = produto.getPrecoUnitario().multiply(new BigDecimal(quantidade));
-            totalBruto = totalBruto.add(precoTotalItem);
+        if (total == null) total = BigDecimal.ZERO;
+        if (total.compareTo(BigDecimal.ZERO) < 0) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         }
-        
-        // Aplica o desconto (a política é responsável por aplicar e garantir que não é negativo)
-        if (politica != null) {
-            return politica.aplicarDesconto(totalBruto);
-        }
-        
-        return totalBruto;
-    }
-    
-    /**
-     * Finaliza a compra, removendo os itens do estoque e limpando o carrinho.
-     * Necessário para o Checkout.
-     */
-    public void fecharCompra() throws SemEstoqueException, QuantidadeInvalidaException {
-        for (Map.Entry<Produto, Integer> entrada : itens.entrySet()) {
-            Produto produto = entrada.getKey();
-            int quantidade = entrada.getValue();
-
-            // Usa o método 'reservar' do Estoque
-            estoque.reservar(produto.getCodigo(), quantidade);
-        }
-        itens.clear(); // Limpa o carrinho após a reserva
+        return total.setScale(2, RoundingMode.HALF_UP);
     }
 
-    public int getQuantidade(Produto produto) {
-        return itens.getOrDefault(produto, 0);
-    }
-    
     /**
-     * Retorna o mapa de itens por código/quantidade, necessário para o Checkout.
+     * Retorna a soma de todas as quantidades de produtos no carrinho.
+     * @return O número total de itens.
      */
-    public Map<String, Integer> getItensPorCodigo() {
-        Map<String, Integer> mapa = new HashMap<>();
-        for (Map.Entry<Produto, Integer> entrada : itens.entrySet()) {
-            mapa.put(entrada.getKey().getCodigo(), entrada.getValue());
-        }
-        return mapa;
+    public int getTotalItens() {
+        int soma = 0;
+        for (int q : itens.values()) soma += q;
+        return soma;
     }
-    
-    public boolean estaVazio() {
-        return itens.isEmpty();
+
+    // --- MÉTODOS ADICIONADOS PARA INTERAÇÃO COM CHECKOUT/ESTOQUE ---
+
+    /**
+     * Fornece acesso ao mapa interno de itens. Essencial para que a classe Checkout 
+     * possa iterar e reservar o estoque.
+     * @return Uma view não modificável do mapa de itens (Produto -> Quantidade).
+     */
+    public Map<Produto, Integer> getItens() {
+        return Collections.unmodifiableMap(itens);
+    }
+
+    /**
+     * Converte o mapa de Produto -> Quantidade para Código (String) -> Quantidade (Integer).
+     * Essencial para a construção do objeto Pedido final e para a reserva no Estoque.
+     * @return O mapa de itens no formato que o Estoque/Pedido exige.
+     */
+    public Map<String, Integer> getItensParaPedido() {
+        Map<String, Integer> itensParaPedido = new HashMap<>();
+        for (Map.Entry<Produto, Integer> e : itens.entrySet()) {
+            itensParaPedido.put(e.getKey().getCodigo(), e.getValue());
+        }
+        return itensParaPedido;
     }
 }
